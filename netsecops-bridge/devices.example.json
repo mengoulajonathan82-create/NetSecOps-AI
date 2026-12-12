@@ -1,0 +1,11 @@
+{
+  "10.10.99.1": {
+    "username": "admin",
+    "password": "MOT_DE_PASSE_FORTIGATE"
+  },
+  "10.10.99.2": {
+    "username": "netops",
+    "password": "MOT_DE_PASSE_ROUTEUR",
+    "secret": "MOT_DE_PASSE_ENABLE"
+  }
+}

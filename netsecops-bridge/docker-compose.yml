@@ -1,0 +1,31 @@
+services:
+  syslog-collector:
+    build: .
+    container_name: syslog-collector
+    command: python syslog_collector.py
+    ports:
+      - "10.10.99.10:514:514/udp"
+    environment:
+      - N8N_WEBHOOK_URL=http://n8n-n8n-1:5678/webhook/network-alert
+    networks:
+      - n8n_net
+    restart: unless-stopped
+
+  netmiko-api:
+    build: .
+    container_name: netmiko-api
+    command: uvicorn netmiko_api:app --host 0.0.0.0 --port 8000
+    ports:
+      - "10.10.99.10:8000:8000"
+    environment:
+      - DEVICES_FILE=/app/devices.json
+    volumes:
+      - ./devices.json:/app/devices.json:ro
+    networks:
+      - n8n_net
+    restart: unless-stopped
+
+networks:
+  n8n_net:
+    external: true
+    name: n8n_default

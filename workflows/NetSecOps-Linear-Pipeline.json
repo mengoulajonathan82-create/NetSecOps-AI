@@ -1,0 +1,286 @@
+{
+  "name": "NetSecOps-Linear-Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "network-alert",
+        "options": {}
+      },
+      "id": "7386c1db-03cb-4303-8889-5bc693c6029f",
+      "name": "Webhook Alerte Syslog",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -688,
+        32
+      ],
+      "webhookId": "b8f390d8-ecd6-40ff-ba68-3fcf9e4f312b"
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = $input.first().json.body || $input.first().json;\nconst ip = payload.device_ip;\n\nlet device_type = \"cisco_ios\";\nlet check_commands = [\"show ip interface brief\", \"show ip route\", \"show logging | tail 15\"];\n\nif (ip === \"10.10.99.1\") {\n  device_type = \"fortinet\";\n  check_commands = [\"get system interface physical\", \"get router info routing-table all\", \"diagnose sys session stat\"];\n}\n\nreturn [{\n  json: {\n    timestamp: payload.timestamp,\n    device_ip: ip,\n    device_type: device_type,\n    severity: payload.severity,\n    raw_log: payload.raw_log,\n    check_commands: check_commands\n  }\n}];"
+      },
+      "id": "4e116f2b-19c3-43f1-9383-b4c5d0b75a20",
+      "name": "Préparation Contexte",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -464,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://netmiko-api:8000/execute",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ device_ip: $json.device_ip, device_type: $json.device_type, mode: \"read_only\", commands: $json.check_commands }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "2c6a646f-7743-404b-a1be-1ec65159c9bd",
+      "name": "Diagnostic Netmiko",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -240,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "VOTRE_CLE_API_GEMINI"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  contents: [\n    {\n      role: \"user\",\n      parts: [\n        {\n          text: \"Tu es un ingénieur senior NetSecOps. Analyse cette alerte Syslog et le diagnostic CLI temps réel.\\n\\nÉquipement : \" + $('Préparation Contexte').item.json.device_ip + \" (\" + $('Préparation Contexte').item.json.device_type + \")\\nSévérité Syslog : \" + $('Préparation Contexte').item.json.severity + \"\\nLog brut : \" + $('Préparation Contexte').item.json.raw_log + \"\\n\\nSortie CLI :\\n\" + $json.cli_output + \"\\n\\nRègles strictes :\\n1. L'IP 10.10.99.10 est le serveur légitime d'administration NetSecOps : ne la considère jamais comme un attaquant.\\n2. Si le log indique qu'une interface est passée à l'état up (changed state to up ou is up) ou signale une simple modification de configuration, classe incident_type en FAUX_POSITIF et renvoie remediation_commands: [].\\n3. Si device_type est cisco_ios, remediation_commands doit contenir uniquement des commandes de configuration (ex: interface Ethernet0/1, no shutdown), jamais de commandes show ni Ethernet0/0.\\n4. Si device_type est fortinet, remediation_commands doit contenir uniquement un bloc de configuration FortiOS valide (ex: config system interface, edit port1, set status up, next, end), jamais de commandes get/diagnose/execute, ni port2, ni config system admin ou trusthost.\\n5. Toute alerte indiquant qu'une interface est down (Interface ... is down ou changed state to down) doit obligatoirement être classée en PANNE_RESEAU et réparée en réactivant l'interface (set status up ou no shutdown).\\n\\nRéponds STRICTEMENT avec un objet JSON valide sans balises markdown, avec exactement ces clés : incident_type (PANNE_RESEAU, ATTAQUE_SECURITE ou FAUX_POSITIF), criticity (CRITIQUE, ELEVEE ou MOYENNE), root_cause, impact, remediation_commands.\"\n        }\n      ]\n    }\n  ],\n  generationConfig: {\n    temperature: 0.1,\n    responseMimeType: \"application/json\"\n  }\n}) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "16144160-0cff-4990-9663-840dce79aaa7",
+      "name": "Analyse Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -32,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const parts = $input.first().json.candidates[0].content.parts;\nconst textPart = parts.find(p => p.text && !p.thought) || parts[parts.length - 1];\nconst cleaned = textPart.text.replace(/```json\\n?|```/g, \"\").trim();\nconst analysis = JSON.parse(cleaned);\nreturn [{ json: analysis }];"
+      },
+      "id": "15f1769c-4a90-40ae-9790-d720ed6a403a",
+      "name": "Parser Réponse IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        192,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-not-false-positive",
+              "leftValue": "={{ $json.incident_type }}",
+              "rightValue": "FAUX_POSITIF",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7045ed2c-e664-4f0f-a6f4-10355a8a844e",
+      "name": "Filtrer Faux Positifs",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -688,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botVOTRE_TOKEN_TELEGRAM/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: \"VOTRE_CHAT_ID\", text: \"ALERTE NETSECOPS DETECTEE\\n\\nÉquipement : \" + $('Préparation Contexte').item.json.device_ip + \"\\nType : \" + $('Parser Réponse IA').item.json.incident_type + \" (\" + $('Parser Réponse IA').item.json.criticity + \")\\nCause racine : \" + $('Parser Réponse IA').item.json.root_cause + \"\\nImpact : \" + $('Parser Réponse IA').item.json.impact + \"\\n\\nCommandes appliquées :\\n\" + $('Parser Réponse IA').item.json.remediation_commands.join(\"\\n\") }) }}",
+        "options": {}
+      },
+      "id": "8add3720-5dab-4793-a282-be8931222dee",
+      "name": "Alerte Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -448,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://netmiko-api:8000/execute",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ device_ip: $('Préparation Contexte').item.json.device_ip, device_type: $('Préparation Contexte').item.json.device_type, mode: \"config\", commands: $('Parser Réponse IA').item.json.remediation_commands }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "d1ecc07a-be97-438f-bb68-4e367fc0d0a2",
+      "name": "Exécution Correctif",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -208,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botVOTRE_TOKEN_TELEGRAM/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: \"VOTRE_CHAT_ID\", text: \"REMEDIATION APPLIQUEE\\n\\nÉquipement : \" + $('Préparation Contexte').item.json.device_ip + \"\\nStatut : \" + $json.status + \"\\n\\nJournal CLI :\\n\" + $json.cli_output }) }}",
+        "options": {}
+      },
+      "id": "92544f02-b6b1-446e-b6c6-e5734c62ca46",
+      "name": "Confirmation Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        32,
+        288
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook Alerte Syslog": {
+      "main": [
+        [
+          {
+            "node": "Préparation Contexte",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Préparation Contexte": {
+      "main": [
+        [
+          {
+            "node": "Diagnostic Netmiko",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Diagnostic Netmiko": {
+      "main": [
+        [
+          {
+            "node": "Analyse Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyse Gemini": {
+      "main": [
+        [
+          {
+            "node": "Parser Réponse IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parser Réponse IA": {
+      "main": [
+        [
+          {
+            "node": "Filtrer Faux Positifs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtrer Faux Positifs": {
+      "main": [
+        [
+          {
+            "node": "Alerte Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alerte Telegram": {
+      "main": [
+        [
+          {
+            "node": "Exécution Correctif",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Exécution Correctif": {
+      "main": [
+        [
+          {
+            "node": "Confirmation Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "6fc896fd-8039-46b7-917a-40b460444d43",
+  "meta": {},
+  "nodeGroups": [],
+  "id": "nDELMO7OMPdlqyzo",
+  "tags": []
+}

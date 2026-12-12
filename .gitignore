@@ -1,0 +1,31 @@
+# Secrets et environnement
+.env
+.env.*
+!.env.example
+devices.json
+*.pem
+*.key
+id_rsa*
+secrets/
+credentials/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Données locales n8n
+n8n/local-files/
+
+# Éditeurs / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Journaux et sauvegardes
+*.log
+*.bak
+*.swp
